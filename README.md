@@ -1,44 +1,48 @@
 # BT OTA 内容仓（OTA Server）
 
-授精机器人（AIH / AGV）固件与彩屏升级包的**发布仓**，与代码仓分离：代码仓不放 bin，本仓只放可下载产物。
+授精机器人（AIH / AGV）固件与彩屏升级包的发布仓，与代码仓分离：代码仓不放 bin，本仓只放可下载产物。
 
-## 通道选型（2026-12-13 实测结论）
+## 目录结构（分散清单，2026-12-16）
 
-| 通道 | 实测结果 | 结论 |
+每个目标目录：顶层 `latest.txt`（1 行最新版本号）+ 每版本文件夹一对 `bin/ota.txt`。
+
+```
+OTA/
+├─ ESP/
+│  ├─ AIH/
+│  │  ├─ latest.txt              # V2.4.0
+│  │  └─ V2.4.0/
+│  │     ├─ BT_INO_AIH.ino.bin
+│  │     └─ ota.txt              # VERSION / SIZE / SHA256
+│  └─ AGV/
+│     ├─ latest.txt              # V2.1.0
+│     └─ V2.1.0/
+│        ├─ BT_INO_AGV.ino.bin
+│        └─ ota.txt
+└─ TFT/
+   └─ DC48270KM043/
+      └─ Demo/
+         ├─ latest.txt           # V2.1.1
+         └─ V2.1.1/
+            ├─ ota.bin
+            └─ ota.txt
+```
+
+- 每版本文件夹的 `ota.txt`：3 行 `VERSION` / `SIZE` / `SHA256`（只描述它旁边那一个 bin）。
+- 顶层 `latest.txt`：1 行版本号。固件流程 = 读 `latest.txt` 拿最新版本做闸门 → 读版本文件夹 `ota.txt` 拿 SIZE/SHA256 → 下载同目录 bin。
+
+## 双源（目录树完全一致）
+
+| 源 | 仓库根 | 通道 |
 |---|---|---|
-| `raw/main/<path>` | 302 → `raw.giteeusercontent.com?signature=` → 200，但 **`Transfer-Encoding: chunked`、HEAD/GET/Range 均无 `Content-Length`** | ❌ 固件取不到尺寸、算不出进度、裸流带 chunk 帧 → **不作下载源** |
-| `releases/download/<tag>/<file>` | 302 → `attach_files/…/download` → 302 → `foruda.gitee.com/…?token=` → **200 + `Content-Length` + `application/octet-stream`**，sha256 与源文件一致 | ✅ **主通道**，固件零改码可用 |
+| 主源 Gitee | `gitee.com/fanjianwen168/BT_OTA_Server` | `/raw/main/<path>` |
+| 备源 Gitea | `120.198.212.18:9003/BT_OTA_Server/BT_OTA_Server` | `/raw/branch/main/<path>` |
 
-**结论：OTA 主源一律走 Release 附件，tag 即版本。**
+设备 OTA 匿名下载（不带鉴权），两仓必须 public。
 
-## 发布流程
+## 版本文件生成与上传
 
-1. 编译产出 `BT_INO_AIH.ino.bin` / `BT_INO_AGV.ino.bin`（**文件名不改**）
-2. 建 release（tag = 版本号小写，如 `v2.1.2`）+ 上传附件
-3. 匿名回验：`200` + `Content-Length` 等于文件字节数 + sha256 与本地一致
+- 彩屏（TFT）：`BT_ScriptDoc\gen_ota_ver.py`（复制到彩屏工程目录，编译后手动执行）。
+- 固件（INO）：`BT_Space_AIH\.workbuddy\tools\gen_ota_manifest.py`（`--app AIH/AGV` / `--tft`）。
 
-固件端对应常量（`BT_INO_AIH_AGV_Public.h`）：
-
-```cpp
-k_ota_primary_base_url_aih_mcu = "https://gitee.com/fanjianwen168/bt_-ota_-server/releases/download";
-k_ota_target_version_aih_mcu   = "v2.1.2";   // ← 必须与 release tag 完全一致
-```
-
-拼出：`https://gitee.com/fanjianwen168/bt_-ota_-server/releases/download/v2.1.2/BT_INO_AIH.ino.bin`
-
-## 目录（raw 侧，仅归档，不作下载源）
-
-```
-OTA/ESP/AIH/V<版本>/BT_INO_AIH.ino.bin   AIH 主控 MCU
-OTA/ESP/AGV/V<版本>/BT_INO_AGV.ino.bin   AGV 行走 MCU
-OTA/TFT/AIH/V<版本>/ota.bin              彩屏（文件名必须是 ota.bin）
-```
-
-- 版本目录**只增不改**：发新版建新目录，旧目录保留（回滚靠改回旧 tag）。
-- 目录名带 `V` 前缀、三段版本号，与 `FirmwareVersion.h` 的 `MAJOR.MINOR.PATCH` 对应。
-- 文件名固定（`BT_INO_AIH.ino.bin`、`BT_INO_AGV.ino.bin`、`ota.bin`），**改名即固件端取不到**。
-- 每个版本目录内 `README.md` 记录：版本号、编译时间、SHA256、变更摘要。
-
-## 访问要求
-
-本仓必须 **public**：设备端 HTTPClient 不带任何鉴权，私有仓一律 403。
+详见 `BT_ScriptDoc` 与 `BT_Space_AIH\.workbuddy\tools`。
